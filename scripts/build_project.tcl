@@ -19,7 +19,7 @@ add_files -norecurse $src_files
 set_property top nexys_a7_top [current_fileset]
 
 # Add constraints
-add_files -fileset constrs_1 -norecurse "$repo_root/constraints/nexys_a7_100t.xdc"
+add_files -fileset constrs_1 -norecurse [list "$repo_root/constraints/nexys_a7_100t.xdc"]
 
 # Add simulation testbenches
 set tb_files [glob -nocomplain "$repo_root/tb/*.vhd"]
