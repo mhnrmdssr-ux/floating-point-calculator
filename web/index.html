@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>16-bit Floating-Point Calculator — Nexys A7-100T Simulator</title>
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+    <header class="page-header">
+        <div>
+            <h1>16-bit Floating-Point Calculator</h1>
+            <p class="subtitle">Digilent Nexys A7-100T Web Simulator &bull; 1 Sign &bull; 6 Exp (bias 31) &bull; 9 Mantissa &bull; RNE</p>
+        </div>
+        <span class="badge">Bit-Exact VHDL Model</span>
+    </header>
+
+    <main class="layout">
+        <!-- ======================== NEXYS A7 BOARD ======================== -->
+        <section class="board" aria-label="Nexys A7-100T FPGA Board">
+            <div class="board-silk-top">
+                <span class="silk-brand">DIGILENT</span>
+                <span class="silk-title">NEXYS A7-100T &nbsp;&bull;&nbsp; AI272 FP16</span>
+                <button id="btn-reset" class="cpu-reset-btn" type="button" title="CPU_RESETN (Active Low)">
+                    <span>CPU_RESETN</span>
+                </button>
+            </div>
+
+            <!-- 8-digit 7-segment display -->
+            <div class="display-housing">
+                <div class="seven-seg-bank" id="seven-seg-bank" aria-label="8-digit 7-segment display">
+                    <!-- Digits injected by app.js: AN7 .. AN0 -->
+                </div>
+                <div class="display-labels">
+                    <span>AN7 (Op)</span>
+                    <span class="blank-label">AN6 &ndash; AN4 (Blank)</span>
+                    <span>AN3 &ndash; AN0 (Hex Value)</span>
+                </div>
+            </div>
+
+            <!-- Middle control row: Flags LEDs + D-pad Buttons -->
+            <div class="board-mid">
+                <div class="led-panel">
+                    <div class="section-label">STATUS FLAGS (LD3 &ndash; LD0)</div>
+                    <div class="led-row">
+                        <div class="led-item">
+                            <span class="led" id="led-nan"></span>
+                            <span class="led-name">LD3</span>
+                            <span class="led-role">NaN</span>
+                        </div>
+                        <div class="led-item">
+                            <span class="led" id="led-inf"></span>
+                            <span class="led-name">LD2</span>
+                            <span class="led-role">INF</span>
+                        </div>
+                        <div class="led-item">
+                            <span class="led" id="led-zero"></span>
+                            <span class="led-name">LD1</span>
+                            <span class="led-role">ZERO</span>
+                        </div>
+                        <div class="led-item">
+                            <span class="led" id="led-done"></span>
+                            <span class="led-name">LD0</span>
+                            <span class="led-role">DONE</span>
+                        </div>
+                    </div>
+                    <div class="disp-indicator">
+                        Showing: <strong id="disp-source-label">Operand A</strong>
+                        (<span id="disp-dec-preview">0</span>)
+                    </div>
+                </div>
+
+                <div class="dpad-panel">
+                    <div class="section-label">PUSHBUTTONS</div>
+                    <div class="dpad">
+                        <button id="btn-u" class="fpga-btn btn-u" type="button" title="Cycle Operation (A / S / P / d)">
+                            BTNU<small>OP</small>
+                        </button>
+                        <button id="btn-l" class="fpga-btn btn-l" type="button" title="Load Operand A from SW15..SW0">
+                            BTNL<small>LOAD A</small>
+                        </button>
+                        <button id="btn-c" class="fpga-btn btn-c" type="button" title="Start Calculation">
+                            BTNC<small>START</small>
+                        </button>
+                        <button id="btn-r" class="fpga-btn btn-r" type="button" title="Load Operand B from SW15..SW0">
+                            BTNR<small>LOAD B</small>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 16 Slide Switches SW15..SW0 -->
+            <div class="switch-panel">
+                <div class="switch-header">
+                    <span class="section-label">SLIDE SWITCHES (SW15 &ndash; SW0)</span>
+                    <span class="sw-hex-readout">SW = <strong id="sw-hex">0x0000</strong> (<span id="sw-dec">0</span>)</span>
+                </div>
+                <div class="switch-groups" id="switch-bank" aria-label="16 slide switches">
+                    <!-- Switches injected by app.js -->
+                </div>
+                <div class="field-legend">
+                    <span class="legend-sign">SW15: Sign (1)</span>
+                    <span class="legend-exp">SW14&ndash;SW9: Exponent (6, bias 31)</span>
+                    <span class="legend-mant">SW8&ndash;SW0: Mantissa (9)</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================== INSPECTOR & TOOLS ======================== -->
+        <section class="side-panel">
+            <!-- Decimal Input Helper -->
+            <div class="card">
+                <h2>Decimal Input</h2>
+                <p class="card-hint">Type a decimal (or <code>+inf</code>, <code>-inf</code>, <code>NaN</code>) to encode onto <code>SW15&ndash;SW0</code> and optionally load A/B.</p>
+                <div class="dec-input-row">
+                    <input id="dec-input" type="text" value="1.5" placeholder="e.g. 1.5, -3, 2.25, inf, NaN" />
+                    <button id="btn-dec-to-sw" class="ui-btn" type="button">Set SW</button>
+                    <button id="btn-dec-to-a" class="ui-btn ui-btn-accent" type="button">Load A</button>
+                    <button id="btn-dec-to-b" class="ui-btn ui-btn-accent" type="button">Load B</button>
+                </div>
+                <div class="preset-row">
+                    <span class="preset-label">Demos:</span>
+                    <button class="preset-btn" data-a="3F00" data-b="3F00" data-op="0">1.5 + 1.5</button>
+                    <button class="preset-btn" data-a="4100" data-b="3E00" data-op="1">3 &minus; 1</button>
+                    <button class="preset-btn" data-a="3E00" data-b="3E00" data-op="1">1 &minus; 1</button>
+                    <button class="preset-btn" data-a="7E00" data-b="7E00" data-op="1">+inf &minus; +inf</button>
+                    <button class="preset-btn" data-a="4000" data-b="4100" data-op="2">2 &times; 3</button>
+                    <button class="preset-btn" data-a="4300" data-b="4100" data-op="3">6 &divide; 3</button>
+                </div>
+            </div>
+
+            <!-- Sign / Exponent / Mantissa Breakdown -->
+            <div class="card">
+                <h2>Sign / Exponent / Mantissa Breakdown</h2>
+                <div class="breakdown-list" id="breakdown-list">
+                    <!-- Populated by app.js -->
+                </div>
+            </div>
+
+            <!-- Built-in Self-Check -->
+            <div class="card">
+                <div class="card-title-row">
+                    <h2>Self-Check (<code>tb_fpu_core</code>)</h2>
+                    <button id="btn-run-tests" class="ui-btn" type="button">Run 19 Vectors</button>
+                </div>
+                <div id="test-summary" class="test-summary">Click &ldquo;Run 19 Vectors&rdquo; to verify all testbench cases in your browser.</div>
+                <div id="test-results" class="test-results"></div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="page-footer">
+        Double-click <code>web/index.html</code> to run offline &bull; Verified against Vivado XSim (<code>tb_fpu_core</code> + random vectors).
+    </footer>
+
+    <script src="fpu.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
