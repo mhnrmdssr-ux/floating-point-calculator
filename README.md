@@ -2,6 +2,8 @@
 
 A synthesizable 16-bit floating-point calculator in VHDL targeting the **Digilent Nexys A7-100T** (`xc7a100tcsg324-1`) using **Vivado 2018.2**. Built for AI272.
 
+> **Verification Status**: Verified by Vivado XSim simulation, synthesis, and implementation (timing met at 100 MHz: WNS = `+2.308 ns`, WHS = `+0.147 ns`, 0 inferred latches, 0 critical warnings); **not tested on physical hardware**.
+
 ## Features
 - **Custom 16-bit Floating-Point Format** (excess-31 bias):
   - `1` sign bit (`[15]`)
@@ -44,6 +46,24 @@ A synthesizable 16-bit floating-point calculator in VHDL targeting the **Digilen
 | `LED1` | `zero` |
 | `LED2` | `infinity` |
 | `LED3` | `NaN` |
+
+## Simulation Demo Steps (Vivado XSim)
+From the repository root (PowerShell, adjust the Vivado path if needed):
+```powershell
+$X = "D:\Xilinx\Vivado\2018.2\bin"
+
+# 1. Compile all design sources and testbenches
+& "$X\xvhdl.bat" src\*.vhd tb\*.vhd
+
+# 2. Run FPU core self-checking testbench (Phase 1 & Phase 2 vectors)
+& "$X\xelab.bat" tb_fpu_core -s tb_fpu_core_sim
+& "$X\xsim.bat" tb_fpu_core_sim -R
+
+# 3. Run top-level hardware interface testbench (buttons, switches, 7-seg, LEDs)
+& "$X\xelab.bat" tb_nexys_a7_top -s tb_nexys_a7_top_sim
+& "$X\xsim.bat" tb_nexys_a7_top_sim -R
+```
+Both testbenches should exit with `Note: PASS: ... all checks passed!`.
 
 ## Build & Bitstream Generation
 From the repository root:
