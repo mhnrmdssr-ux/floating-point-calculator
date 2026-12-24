@@ -35,7 +35,7 @@ begin
         generic map (
             G_DEBOUNCE_CYCLES => 4,
             G_REFRESH_BITS    => 3,
-            G_ENABLE_PHASE2   => false
+            G_ENABLE_PHASE2   => true
         )
         port map (
             CLK100MHZ  => CLK100MHZ,

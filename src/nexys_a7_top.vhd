@@ -13,7 +13,7 @@ entity nexys_a7_top is
     generic (
         G_DEBOUNCE_CYCLES : positive := 1000000; -- 10 ms at 100 MHz
         G_REFRESH_BITS    : positive := 19;      -- ~1.5 kHz 7-seg mux at 100 MHz
-        G_ENABLE_PHASE2   : boolean  := false
+        G_ENABLE_PHASE2   : boolean  := true
     );
     port (
         CLK100MHZ  : in  std_logic;
