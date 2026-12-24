@@ -118,7 +118,32 @@ begin
         -- Underflow: min normal (E=1, M=0 -> 0x0200) - (E=1, M=1 -> 0x0201) -> -2^-39 -> exp <= 0 -> -0 (0x8000)
         run_case(x"0200", x"0201", "01", x"8000", '1', '0', '0', "Underflow -> -0");
 
-        report "PASS: tb_fpu_core all Phase 1 checks passed!" severity note;
+        -- Phase 2: Multiply & Divide
+        -- 0x4000 * 0x4100 = 0x4300 (2.0 * 3.0 = 6.0)
+        run_case(x"4000", x"4100", "10", x"4300", '0', '0', '0', "2.0 * 3.0 = 6.0");
+
+        -- (-2.0) * 3.0 = -6.0 (0xC000 * 0x4100 = 0xC300)
+        run_case(x"C000", x"4100", "10", x"C300", '0', '0', '0', "-2.0 * 3.0 = -6.0");
+
+        -- 0.0 * +inf = NaN (0x7F00)
+        run_case(x"0000", x"7E00", "10", x"7F00", '0', '0', '1', "0 * inf = NaN");
+
+        -- Mul overflow -> +inf
+        run_case(x"7C00", x"7C00", "10", x"7E00", '0', '1', '0', "Mul overflow -> +inf");
+
+        -- Mul underflow -> +0
+        run_case(x"0400", x"0400", "10", x"0000", '1', '0', '0', "Mul underflow -> +0");
+
+        -- Divide: 6.0 / 3.0 = 2.0 (0x4300 / 0x4100 = 0x4000)
+        run_case(x"4300", x"4100", "11", x"4000", '0', '0', '0', "6.0 / 3.0 = 2.0");
+
+        -- Divide by zero: 2.0 / 0.0 = +inf (0x7E00)
+        run_case(x"4000", x"0000", "11", x"7E00", '0', '1', '0', "2.0 / 0.0 = +inf");
+
+        -- 0.0 / 0.0 = NaN (0x7F00)
+        run_case(x"0000", x"0000", "11", x"7F00", '0', '0', '1', "0 / 0 = NaN");
+
+        report "PASS: tb_fpu_core all Phase 1 & Phase 2 checks passed!" severity note;
         sim_done <= true;
         wait;
     end process;

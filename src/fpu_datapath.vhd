@@ -1,9 +1,7 @@
 --------------------------------------------------------------------------------
 -- Module: fpu_datapath
 -- Description:
---   Pipelined/multi-cycle datapath for the 16-bit FPU (Phase 1: Add/Sub).
---   Instantiates unpack_detect (A/B), exp_compare, align_shifter,
---   mantissa_alu, normalizer, rounder, and packer, controlled by fpu_fsm.
+--   Multi-cycle datapath for the 16-bit FPU (Phase 1 + Phase 2: Add/Sub/Mul/Div).
 --------------------------------------------------------------------------------
 library ieee;
 use ieee.std_logic_1164.all;
@@ -15,14 +13,18 @@ entity fpu_datapath is
         rst          : in  std_logic;
         op_a         : in  std_logic_vector(15 downto 0);
         op_b         : in  std_logic_vector(15 downto 0);
-        op_sel       : in  std_logic_vector(1 downto 0); -- "00"=ADD, "01"=SUB
+        op_sel       : in  std_logic_vector(1 downto 0); -- 00:ADD, 01:SUB, 10:MUL, 11:DIV
         en_unpack    : in  std_logic;
         en_align     : in  std_logic;
         en_exec      : in  std_logic;
         en_norm      : in  std_logic;
+        en_mul       : in  std_logic;
+        div_start    : in  std_logic;
+        en_div       : in  std_logic;
         en_round     : in  std_logic;
         en_pack      : in  std_logic;
         special_case : out std_logic;
+        div_done     : out std_logic;
         result       : out std_logic_vector(15 downto 0);
         flag_zero    : out std_logic;
         flag_inf     : out std_logic;
@@ -52,6 +54,14 @@ architecture rtl of fpu_datapath is
     signal nrm_grs                      : std_logic_vector(2 downto 0);
     signal nrm_exp                      : std_logic_vector(7 downto 0);
 
+    signal mul_mant                     : std_logic_vector(9 downto 0);
+    signal mul_grs                      : std_logic_vector(2 downto 0);
+    signal mul_exp                      : std_logic_vector(7 downto 0);
+
+    signal div_mant                     : std_logic_vector(9 downto 0);
+    signal div_grs                      : std_logic_vector(2 downto 0);
+    signal div_exp                      : std_logic_vector(7 downto 0);
+
     signal rnd_mant                     : std_logic_vector(9 downto 0);
     signal rnd_exp                      : std_logic_vector(7 downto 0);
 
@@ -59,6 +69,11 @@ architecture rtl of fpu_datapath is
     signal pck_zero, pck_inf, pck_nan   : std_logic;
 
     -- Stage registers
+    signal r_a_exp          : std_logic_vector(5 downto 0) := (others => '0');
+    signal r_a_mant         : std_logic_vector(9 downto 0) := (others => '0');
+    signal r_b_exp          : std_logic_vector(5 downto 0) := (others => '0');
+    signal r_b_mant         : std_logic_vector(9 downto 0) := (others => '0');
+
     signal r_sign_res       : std_logic := '0';
     signal r_eff_sub        : std_logic := '0';
     signal r_exp_lg         : std_logic_vector(5 downto 0) := (others => '0');
@@ -159,6 +174,32 @@ begin
             exp_norm    => nrm_exp
         );
 
+    u_mul : entity work.mantissa_mul
+        port map (
+            mant_a    => r_a_mant,
+            mant_b    => r_b_mant,
+            exp_a     => r_a_exp,
+            exp_b     => r_b_exp,
+            mant_norm => mul_mant,
+            grs_out   => mul_grs,
+            exp_norm  => mul_exp
+        );
+
+    u_div : entity work.mantissa_div
+        port map (
+            clk       => clk,
+            rst       => rst,
+            start     => div_start,
+            mant_a    => r_a_mant,
+            mant_b    => r_b_mant,
+            exp_a     => r_a_exp,
+            exp_b     => r_b_exp,
+            done      => div_done,
+            mant_norm => div_mant,
+            grs_out   => div_grs,
+            exp_norm  => div_exp
+        );
+
     u_round : entity work.rounder
         port map (
             mant_in  => r_mant_norm,
@@ -187,9 +228,14 @@ begin
 
     process (clk)
         variable v_eff_sign_b : std_logic;
+        variable v_xor_sign   : std_logic;
     begin
         if rising_edge(clk) then
             if rst = '1' then
+                r_a_exp          <= (others => '0');
+                r_a_mant         <= (others => '0');
+                r_b_exp          <= (others => '0');
+                r_b_mant         <= (others => '0');
                 r_sign_res       <= '0';
                 r_eff_sub        <= '0';
                 r_exp_lg         <= (others => '0');
@@ -216,6 +262,11 @@ begin
             else
                 if en_unpack = '1' then
                     v_eff_sign_b     := b_sign xor op_sel(0);
+                    v_xor_sign       := a_sign xor b_sign;
+                    r_a_exp          <= a_exp;
+                    r_a_mant         <= a_mant;
+                    r_b_exp          <= b_exp;
+                    r_b_mant         <= b_mant;
                     r_force_nan      <= '0';
                     r_force_inf      <= '0';
                     r_force_zero     <= '0';
@@ -226,44 +277,77 @@ begin
                     if w_special_case = '1' then
                         if (a_nan = '1') or (b_nan = '1') then
                             r_force_nan <= '1';
-                        elsif (a_inf = '1') and (b_inf = '1') then
-                            if a_sign /= v_eff_sign_b then
-                                r_force_nan <= '1';
-                            else
+                        elsif (op_sel = "00") or (op_sel = "01") then
+                            -- Add / Sub special cases
+                            if (a_inf = '1') and (b_inf = '1') then
+                                if a_sign /= v_eff_sign_b then
+                                    r_force_nan <= '1';
+                                else
+                                    r_force_inf      <= '1';
+                                    r_force_sign     <= a_sign;
+                                    r_use_force_sign <= '1';
+                                end if;
+                            elsif a_inf = '1' then
                                 r_force_inf      <= '1';
                                 r_force_sign     <= a_sign;
                                 r_use_force_sign <= '1';
+                            elsif b_inf = '1' then
+                                r_force_inf      <= '1';
+                                r_force_sign     <= v_eff_sign_b;
+                                r_use_force_sign <= '1';
+                            elsif (a_zero = '1') and (b_zero = '1') then
+                                r_force_zero     <= '1';
+                                r_force_sign     <= a_sign and v_eff_sign_b;
+                                r_use_force_sign <= '1';
+                            elsif a_zero = '1' then
+                                r_sign_res <= v_eff_sign_b;
+                                r_exp_rnd  <= "00" & b_exp;
+                                r_mant_rnd <= b_mant;
+                            else
+                                r_sign_res <= a_sign;
+                                r_exp_rnd  <= "00" & a_exp;
+                                r_mant_rnd <= a_mant;
                             end if;
-                        elsif a_inf = '1' then
-                            r_force_inf      <= '1';
-                            r_force_sign     <= a_sign;
-                            r_use_force_sign <= '1';
-                        elsif b_inf = '1' then
-                            r_force_inf      <= '1';
-                            r_force_sign     <= v_eff_sign_b;
-                            r_use_force_sign <= '1';
-                        elsif (a_zero = '1') and (b_zero = '1') then
-                            r_force_zero     <= '1';
-                            r_force_sign     <= a_sign and v_eff_sign_b;
-                            r_use_force_sign <= '1';
-                        elsif a_zero = '1' then
-                            -- Result is effective B
-                            r_sign_res <= v_eff_sign_b;
-                            r_exp_rnd  <= "00" & b_exp;
-                            r_mant_rnd <= b_mant;
+                        elsif op_sel = "10" then
+                            -- Multiply special cases
+                            if ((a_inf = '1') and (b_zero = '1')) or ((a_zero = '1') and (b_inf = '1')) then
+                                r_force_nan <= '1';
+                            elsif (a_inf = '1') or (b_inf = '1') then
+                                r_force_inf      <= '1';
+                                r_force_sign     <= v_xor_sign;
+                                r_use_force_sign <= '1';
+                            else
+                                r_force_zero     <= '1';
+                                r_force_sign     <= v_xor_sign;
+                                r_use_force_sign <= '1';
+                            end if;
                         else
-                            -- b_zero = '1': result is A
-                            r_sign_res <= a_sign;
-                            r_exp_rnd  <= "00" & a_exp;
-                            r_mant_rnd <= a_mant;
+                            -- Divide special cases (op_sel = "11")
+                            if ((a_inf = '1') and (b_inf = '1')) or ((a_zero = '1') and (b_zero = '1')) then
+                                r_force_nan <= '1';
+                            elsif (a_inf = '1') or (b_zero = '1') then
+                                r_force_inf      <= '1';
+                                r_force_sign     <= v_xor_sign;
+                                r_use_force_sign <= '1';
+                            else
+                                -- a_zero = '1' or b_inf = '1'
+                                r_force_zero     <= '1';
+                                r_force_sign     <= v_xor_sign;
+                                r_use_force_sign <= '1';
+                            end if;
                         end if;
                     else
-                        r_sign_res <= cmp_sign_res;
-                        r_eff_sub  <= cmp_eff_sub;
-                        r_exp_lg   <= cmp_exp_lg;
-                        r_exp_diff <= cmp_exp_diff;
-                        r_mant_lg  <= cmp_mant_lg;
-                        r_mant_sm  <= cmp_mant_sm;
+                        -- Normal operands
+                        if (op_sel = "00") or (op_sel = "01") then
+                            r_sign_res <= cmp_sign_res;
+                            r_eff_sub  <= cmp_eff_sub;
+                            r_exp_lg   <= cmp_exp_lg;
+                            r_exp_diff <= cmp_exp_diff;
+                            r_mant_lg  <= cmp_mant_lg;
+                            r_mant_sm  <= cmp_mant_sm;
+                        else
+                            r_sign_res <= v_xor_sign;
+                        end if;
                     end if;
                 end if;
 
@@ -275,7 +359,7 @@ begin
                     r_mant_raw <= alu_mant_raw;
                     r_zero_res <= alu_zero_res;
                     if alu_zero_res = '1' then
-                        r_sign_res <= '0'; -- exact cancellation yields +0
+                        r_sign_res <= '0';
                     end if;
                 end if;
 
@@ -283,6 +367,18 @@ begin
                     r_mant_norm <= nrm_mant;
                     r_grs_norm  <= nrm_grs;
                     r_exp_norm  <= nrm_exp;
+                end if;
+
+                if en_mul = '1' then
+                    r_mant_norm <= mul_mant;
+                    r_grs_norm  <= mul_grs;
+                    r_exp_norm  <= mul_exp;
+                end if;
+
+                if en_div = '1' then
+                    r_mant_norm <= div_mant;
+                    r_grs_norm  <= div_grs;
+                    r_exp_norm  <= div_exp;
                 end if;
 
                 if en_round = '1' then
